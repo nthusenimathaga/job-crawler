@@ -388,10 +388,15 @@ test('follows an application to a new tab, waits out the sign-in, and fills a fo
   await expect(guide().getByRole('button', { name: /›$/ })).toHaveCount(0);
   await expect(portal.locator('#user')).toHaveValue('');
   await shot('flow-sign-in');
+  // A "Sign in with…" pop-up window doesn't take the panel away from the page behind it.
+  const popup = context.waitForEvent('page');
+  await portal.getByRole('button', { name: 'Sign in with Example ID' }).click();
+  await (await popup).close();
+  await expect(guide()).toContainText('Sign in first');
 
   await portal.locator('#user').fill('thandi@example.com');
   await portal.locator('#pass').fill('not-a-real-password');
-  await portal.getByRole('button', { name: 'Sign in' }).click();
+  await portal.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(portal).toHaveURL(/flow\/apply\.html/);
   await expect(page.getByText('✓ Application form found')).toBeVisible({ timeout: 15_000 });
   await expect(portal.locator('#name')).toHaveValue('Thandi Nkosi');
@@ -400,7 +405,9 @@ test('follows an application to a new tab, waits out the sign-in, and fills a fo
   // The way on to the next step, never a submit.
   await expect(guide().getByRole('button', { name: 'Continue ›' })).toBeVisible();
   await shot('flow-form');
+  // The application's tab closed: the panel goes back to the tab it came from.
   await portal.close();
+  await expect(guide()).toContainText('Job ad', { timeout: 10_000 });
   await board.close();
   await backToJobs();
 });

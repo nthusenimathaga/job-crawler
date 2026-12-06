@@ -68,6 +68,7 @@ describe('searching', () => {
       'wellfound.com',
       'turing.com',
       'alignerr.com',
+      'work.mercor.com',
       'somewhere.com',
     ]);
     for (const { site } of PRIORITY_SITES) expect(queries.some((q) => q.sites?.[0] === site)).toBe(true);

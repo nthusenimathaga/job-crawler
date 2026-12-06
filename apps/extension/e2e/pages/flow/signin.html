@@ -12,5 +12,9 @@
       <p><label for="pass">Password</label> <input id="pass" type="password" autocomplete="current-password" /></p>
       <button type="submit">Sign in</button>
     </form>
+    <!-- "Sign in with …" opens the provider in a pop-up window, as Google's does. -->
+    <button type="button" onclick="window.open('signin.html?provider', 'provider', 'popup,width=420,height=560')">
+      Sign in with Example ID
+    </button>
   </body>
 </html>

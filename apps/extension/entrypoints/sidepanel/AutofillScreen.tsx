@@ -95,6 +95,7 @@ export function AutofillScreen({
   // The tab the flow is on, and the site it was headed to when the panel opened it: for asking to be allowed there.
   const tab = useRef(firstTab);
   const headedTo = useRef<string | null>(null);
+  const trail = useRef<number[]>([]);
   // A page started loading in the tab since the last one finished.
   const navigating = useRef(false);
   const afterAct = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -151,6 +152,8 @@ export function AutofillScreen({
   const follow = useCallback(
     (tabId: number, host: string | null) => {
       if (tabId === tab.current) return;
+      // The tab it came from, to go back to when this one closes.
+      trail.current.push(tab.current);
       tab.current = tabId;
       headedTo.current = host;
       navigating.current = false;
@@ -178,17 +181,32 @@ export function AutofillScreen({
         if (!scanning.current) moved();
       }
     };
-    // "Apply" opened the application in a new tab.
-    const created = (opened: { id?: number; openerTabId?: number }) => {
-      if (opened.id !== undefined && opened.openerTabId === tab.current) follow(opened.id, null);
+    // "Apply" opened the application in a new tab. A pop-up window (a "Sign in with Google" one) is left alone: it closes
+    // by itself, and the page behind it moves on.
+    const created = async (opened: { id?: number; openerTabId?: number; windowId?: number }) => {
+      if (opened.id === undefined || opened.openerTabId !== tab.current) return;
+      const win = opened.windowId === undefined ? null : await browser.windows.get(opened.windowId).catch(() => null);
+      if (win?.type === 'normal') follow(opened.id, null);
+    };
+    // The tab the flow was on closed (a sign-in tab, once done): back to the one it came from.
+    const removed = (tabId: number) => {
+      if (tabId !== tab.current) return;
+      const back = trail.current.pop();
+      if (back === undefined) return;
+      tab.current = back;
+      headedTo.current = null;
+      navigating.current = false;
+      moved();
     };
     browser.runtime.onMessage.addListener(changed);
     browser.tabs.onUpdated.addListener(updated);
     browser.tabs.onCreated.addListener(created);
+    browser.tabs.onRemoved.addListener(removed);
     return () => {
       browser.runtime.onMessage.removeListener(changed);
       browser.tabs.onUpdated.removeListener(updated);
       browser.tabs.onCreated.removeListener(created);
+      browser.tabs.onRemoved.removeListener(removed);
       clearTimeout(afterAct.current);
     };
   }, [moved, follow]);
@@ -729,7 +747,7 @@ function NoForm({ view, busy, askFor, onScan }: NoFormProps) {
         <h2>Job Crawler can’t read this page</h2>
         <p>
           {site === 'all'
-            ? 'The application moved on to another site. Allow Job Crawler on the sites you apply on to keep going.'
+            ? 'The application moved on to another site. If it’s a sign-in page, sign in first: Job Crawler reads the page you land on. Otherwise, allow Job Crawler on the sites you apply on.'
             : `Allow Job Crawler on ${new URL(site).host} to read and fill this page.`}
         </p>
         <button className="primary" disabled={busy} onClick={() => onScan(site)}>

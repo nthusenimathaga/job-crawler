@@ -418,6 +418,8 @@ export const PRIORITY_SITES: { site: string; queries: string[] }[] = [
   { site: 'wellfound.com', queries: ['remote jobs', 'remote AI engineer jobs'] },
   { site: 'turing.com', queries: ['remote developer jobs', 'AI training jobs'] },
   { site: 'alignerr.com', queries: ['AI training jobs', 'AI tutor jobs'] },
+  // Mercor turns away automated visits, so only the job pages the search engine already holds can be found.
+  { site: 'work.mercor.com', queries: ['remote AI jobs', 'AI expert jobs'] },
   { site: 'somewhere.com', queries: ['remote jobs South Africa'] },
 ];
 
