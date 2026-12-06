@@ -1,26 +1,120 @@
 # Job Crawler
 
-A Chrome extension for South African job seekers, backed by one server on xneelo Cloud. The design is in
-`docs/Job Crawler — Architecture Plan.md`, next to this repo's folder, and the screens in
-`docs/Job Crawler Extension UI.html`. Built so far: the foundations, Phase 1 (profiles) and Phase 2 (jobs and ranking), with their screens. The tracker and settings screens come in Phase 4.
+**A Chrome extension that finds jobs in South Africa, ranks them against your CV, and fills in the application for
+you to check and submit.** [jobcrawler.online](https://jobcrawler.online)
+
+Every morning Job Crawler searches job boards, company career pages and the open web, scores each new job against the
+person's profile with the reasons it fits and what's missing, and shows the best ones in a side panel beside the page
+they're reading. On an application form, one button fills in their details, attaches their CV and drafts answers to the
+questions. The person always presses Submit.
+
+It's one TypeScript monorepo: the extension, an API, a background worker, the landing page and the scripts that run the
+production server.
+
+## What it does
+
+- **Ranked jobs.** Thousands of listings narrowed to a shortlist by rules and vectors, then scored by Claude, with
+  reasons and missing skills for each.
+- **Several profiles.** A CV for each kind of work someone is after, parsed from PDF or Word into a profile they can edit.
+- **Autofill.** Hand-written fill logic for Greenhouse, Lever, Ashby, Workday, SuccessFactors, PNet and Careers24, and
+  an AI fallback for every other form. It follows an application across pages, tabs and sign-in steps.
+- **Cover letters and follow-ups.** Drafts written from the CV and the job description, for the person to edit.
+- **Tracker and alerts.** Every application in one place, follow-up reminders, and a notification when a new job
+  scores over the mark they choose.
+- **Billing.** A free tier with daily limits and a paid plan through PayFast, with usage metered per day.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    P[Side panel<br/>React] <--> SW[Service worker]
+    SW <--> CS[Content script<br/>form adapters]
+  end
+  SW -- access token --> API
+  subgraph Server["One server in Johannesburg (Docker Compose)"]
+    C[Caddy] --> API[API<br/>Express 5 + Mastra]
+    API --> PG[(Postgres<br/>+ pgvector)]
+    W[Worker<br/>pg-boss + Mastra workflows] --> PG
+    API --> S3[(Garage<br/>S3 storage)]
+    W --> S3
+  end
+  W -- job APIs, web search --> Sources[JSearch · Adzuna · Greenhouse<br/>Lever · Ashby · Tavily]
+  API & W -- zero-retention --> OR[OpenRouter<br/>Claude + embeddings]
+```
+
+**Ranking** runs as a Mastra workflow per profile: rule filters (location, seniority, age) → a pgvector shortlist of
+the top 30 → Claude scoring the shortlist in parallel → saved scores. A score lasts until the profile or the job
+changes, so each run only pays for jobs that are new to that profile. Saving a job or marking it "not for me" nudges
+the scores of similar jobs by up to 10 points. Pages found by web search are read by Claude once
+and then only marked as still listed.
+
+**Autofill** tries the adapter for the page's form builder first. Only the fields it can't place go to the AI, and the
+page outline is scrubbed of the person's name, email and phone before it leaves the browser.
+
+## Design decisions
+
+| Decision | Why |
+|---|---|
+| The person always submits | Keeps clear of applicant-tracking bot detection and site terms, and keeps a human checking every answer. |
+| Cheap before smart | Filters and embeddings do the bulk of the narrowing; only the shortlist reaches the model, which keeps cost per user low. |
+| Adapters before AI | Known form builders are filled by deterministic code that can be tested; the model handles the long tail. |
+| No secrets in the extension | Everything in `apps/extension` ships to users, so AI and job API keys live only on the server. The panel holds no tokens: only the service worker talks to the API. |
+| Every route checks ownership | The user comes from the access token, never the request. Mastra's built-in routes can't check ownership, so `apps/api/src/mastra/routes.ts` allows only what's listed there. |
+| Data stays in South Africa | Postgres and file storage run on one server in Johannesburg, for POPIA. The only text that leaves is sent for AI tasks, through OpenRouter to providers that keep none of it. |
+| Self-hosted, not managed | One server running Docker Compose, built from the repo, with Caddy for TLS, nightly backups copied off-site and a deploy timer. Predictable cost and no vendor lock-in. |
+| One language | TypeScript end to end, with Zod contracts shared by the extension, API and worker. |
+
+## Stack
+
+| Area | Tools |
+|---|---|
+| Extension | WXT, React 19, Manifest V3, Chrome side panel, PKCE sign-in with Google |
+| API | Express 5, Mastra agents, Zod, Helmet, rate limiting, JWT (jose) |
+| Worker | pg-boss queues, Mastra workflows, CV parsing from PDF and Word |
+| Data | Postgres with pgvector, Drizzle ORM and migrations, Garage (S3) for CVs |
+| AI | Claude and `text-embedding-3-large` through OpenRouter, zero data retention, structured output |
+| Ops | Docker Compose, Caddy, systemd timers for deploys and backups, pino, Sentry |
+| Quality | Vitest unit and integration tests against real Postgres and S3, Playwright end-to-end tests, GitHub Actions |
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `apps/extension` | WXT + React: side panel, service worker (the content script and `adapters/` arrive with autofill) |
-| `apps/api` | Express 5 + Mastra: sign-in, routes |
-| `apps/worker` | pg-boss jobs running Mastra workflows |
-| `apps/site` | Landing page and privacy policy, static behind nginx |
-| `packages/db` | Drizzle schema, migrations, job queue |
-| `packages/contracts` | Zod schemas shared by extension, api and worker |
+| `apps/extension` | Side panel, service worker, content script and the form-builder `adapters/` |
+| `apps/api` | Sign-in, routes, Mastra agents for autofill, writing and the page guide |
+| `apps/worker` | Job fetching, CV parsing and ranking workflows |
+| `apps/site` | Landing page, privacy policy and terms, static behind nginx |
+| `packages/db` | Drizzle schema, migrations, job queue, usage limits |
+| `packages/contracts` | Zod schemas shared by the extension, API and worker |
 | `packages/core` | Pure logic: scoring rules, field matching |
-| `packages/llm` | Claude models (through OpenRouter) and prompts |
+| `packages/llm` | Prompts and model settings for each agent |
 | `packages/embeddings` | Vectors for profiles and jobs |
 | `packages/storage` | S3 client for Garage |
-| `packages/observability` | pino + Sentry |
-| `packages/config` | tsconfig + ESLint |
-| `deploy` | The production server: see `deploy/README.md` |
+| `packages/observability` | pino and Sentry |
+| `packages/config` | Shared tsconfig and ESLint |
+| `deploy` | The production server: see [`deploy/README.md`](deploy/README.md) |
+
+## Testing
+
+```bash
+pnpm ci:local
+```
+
+Runs what CI runs: format, lint, typecheck, unit and integration tests against Postgres and MinIO in Docker, and the
+Docker builds. The end-to-end suite loads the built extension in Chromium against the real API, Postgres, Mastra and a
+local bucket, with only Google's sign-in page and the CV reader stood in. It covers sign-in, profiles, ranked jobs,
+autofill on each supported form builder, collecting jobs from a list, and settings. Once:
+
+```bash
+pnpm --filter @job-crawler/extension exec playwright install chromium
+```
+
+Then:
+
+```bash
+pnpm --filter @job-crawler/extension e2e
+```
 
 ## Run it locally
 
@@ -38,8 +132,8 @@ pnpm services:up
 cp apps/api/.env.example apps/api/.env && cp apps/worker/.env.example apps/worker/.env
 ```
 
-For real sign-in, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `apps/api/.env`: `deploy/README.md`,
-"Google sign-in".
+For real sign-in, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `apps/api/.env` (see "Google sign-in" in
+[`deploy/README.md`](deploy/README.md)).
 
 ```bash
 DATABASE_URL=postgres://jobcrawler:jobcrawler@localhost:54330/jobcrawler pnpm --filter @job-crawler/db migrate
@@ -52,41 +146,24 @@ pnpm dev
 Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → `apps/extension/.output/chrome-mv3-dev`.
 Click the toolbar icon to open the side panel.
 
-## Check it
+### Trying the AI without the extension
 
-```bash
-pnpm ci:local
-```
+Both need `OPENROUTER_API_KEY` in `apps/worker/.env`.
 
-The end-to-end test runs the built extension in Chromium against the real api, Postgres, Mastra and local bucket,
-with Google's page and the worker's CV reader stood in. Once, `pnpm --filter @job-crawler/extension exec playwright install chromium`; then:
-
-```bash
-pnpm --filter @job-crawler/extension e2e
-```
-
-## Rules worth keeping
-
-- **The user always submits.** The extension fills forms; a person presses Submit.
-- **Keys stay on the server.** Everything in `apps/extension` ships to users.
-- **Every route checks ownership.** Mastra's built-in routes can't, so `apps/api/src/mastra/routes.ts` lets through
-  only what's listed there, and takes the user from the access token, never from the request.
-- **The panel holds no tokens.** It asks the service worker, which is the only part that calls the api.
-
-## Trying the CV parser
-
-The quickest way to run the plan's Phase 1 test (5 real CVs, every core field right), without the extension. It needs `OPENROUTER_API_KEY` in `apps/worker/.env`, stores nothing, and prints the person's details to the terminal.
+Parse a CV and print the profile (stores nothing):
 
 ```bash
 pnpm --filter @job-crawler/worker try-cv /path/to/cv.pdf
 ```
 
-## Trying the ranking
-
-The quickest way to run the plan's Phase 2 test (your own top 10 look right to you), without the extension and the worker. It needs `OPENROUTER_API_KEY` in `apps/worker/.env`, and Postgres running with the migrations applied. `JSEARCH_API_KEY` and `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` add the South African listings; without them it has only the public company boards, which are mostly remote tech jobs. It fetches jobs into the local database, ranks them for the CV as a throwaway user deleted at the end, and prints the top 10.
+Fetch jobs, rank them for a CV as a throwaway user, and print the top 10. Needs Postgres with the migrations applied.
+`JSEARCH_API_KEY` and `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` add South African listings; without them it uses only the
+public company boards. Add `--no-fetch` to rank against jobs already fetched.
 
 ```bash
 pnpm --filter @job-crawler/worker try-jobs /path/to/cv.pdf
 ```
 
-Add `--no-fetch` to rank against the jobs already fetched.
+## License
+
+[MIT](LICENSE)
