@@ -12,6 +12,8 @@ export interface RawPage {
   ldJson: string[];
   /** The page's main text. */
   text: string;
+  /** A password field shows: a sign-in page, not the job. */
+  signIn?: boolean;
 }
 
 /** Runs in the page (scripting.executeScript `func`), so it uses nothing from outside itself. */
@@ -24,6 +26,7 @@ export function readPage(): RawPage {
     siteName: document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content ?? '',
     ldJson: [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? ''),
     text: (main as HTMLElement).innerText ?? '',
+    signIn: [...document.querySelectorAll('input[type="password"]')].some((el) => el.getClientRects().length > 0),
   };
 }
 

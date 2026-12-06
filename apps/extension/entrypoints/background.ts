@@ -2,6 +2,8 @@ import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { southAfricanDay } from '@job-crawler/core';
 import { createAutofill } from '@/lib/autofill';
+import { createCollector, readLinks, type RawLinks } from '@/lib/collect';
+import { type RawPage, readPage } from '@/lib/page-job';
 import type { InputOf, Message, Reply, Requests, RequestType } from '@/lib/messages';
 import type { PageRequest } from '@/lib/page';
 import { checkAlerts, NOTIFY_ALARM } from '@/lib/alerts';
@@ -10,6 +12,22 @@ import { createSession, SessionError } from '@/lib/session';
 /** How long a job page may take to load before its form is looked for anyway. */
 const LOAD_TIMEOUT_MS = 20_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** While a collection runs: a look in every minute, in case Chrome stopped the service worker. */
+const COLLECT_ALARM = 'jobcrawler.collect';
+/** My sites' lists, collected again. */
+const SITES_ALARM = 'jobcrawler.sites';
+const SITES_EVERY_MINUTES = 360;
+
+async function waitForLoad(tabId: number) {
+  const end = Date.now() + LOAD_TIMEOUT_MS;
+  while ((await browser.tabs.get(tabId)).status !== 'complete' && Date.now() < end) await sleep(250);
+}
+
+/** What a function run in the tab returned, or null when it couldn't run there (no permission, a closed tab). */
+async function runIn<T>(tabId: number, func: () => T | Promise<T>): Promise<T | null> {
+  const [result] = await browser.scripting.executeScript({ target: { tabId }, func }).catch(() => []);
+  return (result?.result as T | undefined) ?? null;
+}
 
 export default defineBackground(() => {
   const session = createSession({
@@ -19,11 +37,49 @@ export default defineBackground(() => {
     launchWebAuthFlow: (url) => browser.identity.launchWebAuthFlow({ url, interactive: true }),
   });
 
-  const autofill = createAutofill({
-    async waitForLoad(tabId) {
-      const end = Date.now() + LOAD_TIMEOUT_MS;
-      while ((await browser.tabs.get(tabId)).status !== 'complete' && Date.now() < end) await sleep(250);
+  const collector = createCollector({
+    get: async <T>(key: string) => (await browser.storage.local.get(key))[key] as T | undefined,
+    set: (key, value) => browser.storage.local.set({ [key]: value }),
+    async show(url, windowId) {
+      if (windowId !== null) {
+        const [tab] = await browser.tabs.query({ windowId }).catch(() => []);
+        if (tab?.id !== undefined) {
+          await browser.tabs.update(tab.id, { url });
+          return { windowId, tabId: tab.id };
+        }
+      }
+      // Out of the way: a minimized window of its own, so the person's tabs stay as they are.
+      const created = await browser.windows.create({ url, focused: false, state: 'minimized' });
+      return { windowId: created!.id!, tabId: created!.tabs![0]!.id! };
     },
+    closeWindow: (windowId) => browser.windows.remove(windowId),
+    waitForLoad,
+    // The function itself goes to the page: it can't call anything from here.
+    readLinks: (tabId) => runIn<RawLinks>(tabId, readLinks),
+    readJob: (tabId) => runIn<RawPage>(tabId, readPage),
+    saveJobs: (profileId, jobs) => session.saveCollected({ profileId, jobs }),
+    async activeProfile() {
+      const { profiles } = await session.profiles();
+      return (profiles.find((profile) => profile.isActive) ?? profiles[0])?.id ?? null;
+    },
+    async notify(id, title, message) {
+      await browser.notifications.create(id, {
+        type: 'basic',
+        iconUrl: browser.runtime.getURL('/icon/128.png'),
+        title,
+        message,
+      });
+    },
+    watch: async (on) => {
+      if (on) await browser.alarms.create(COLLECT_ALARM, { periodInMinutes: 1 });
+      else await browser.alarms.clear(COLLECT_ALARM);
+    },
+    sleep,
+    now: () => new Date(),
+  });
+
+  const autofill = createAutofill({
+    waitForLoad,
     async inject(tabId) {
       const results = await browser.scripting.executeScript({
         target: { tabId, allFrames: true },
@@ -96,6 +152,12 @@ export default defineBackground(() => {
     'billing.cancel': () => session.cancelBilling(),
     'jobs.rank': (input) => session.rankJobs(input).then(() => null),
     'jobs.fromPage': (input) => session.savePageJob(input),
+    'collect.fromTab': (input) => collector.fromTab(input),
+    'collect.stop': () => collector.stop().then(() => null),
+    'collect.clear': () => collector.clear().then(() => null),
+    'collect.sites': () => collector.sites(),
+    'collect.keep': () => collector.keep(),
+    'collect.removeSite': ({ url }) => collector.removeSite(url),
   };
 
   // The toolbar icon opens the side panel.
@@ -104,6 +166,18 @@ export default defineBackground(() => {
   // Notifications: new jobs over the person's alert score, and follow-ups due, checked every hour.
   void browser.alarms.get(NOTIFY_ALARM).then((alarm) => {
     if (!alarm) void browser.alarms.create(NOTIFY_ALARM, { delayInMinutes: 1, periodInMinutes: 60 });
+  });
+  // My sites, collected again every few hours; and a collection that was going when Chrome stopped this worker.
+  void browser.alarms.get(SITES_ALARM).then((alarm) => {
+    if (!alarm) void browser.alarms.create(SITES_ALARM, { delayInMinutes: 5, periodInMinutes: SITES_EVERY_MINUTES });
+  });
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === COLLECT_ALARM) void collector.drain().catch(() => {});
+    if (alarm.name === SITES_ALARM) {
+      void (async () => {
+        if ((await session.get()) !== null) await collector.collectSites();
+      })().catch(() => {});
+    }
   });
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name !== NOTIFY_ALARM) return;

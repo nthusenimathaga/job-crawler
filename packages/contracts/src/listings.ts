@@ -112,3 +112,19 @@ export type PageJobRequest = z.infer<typeof PageJobRequest>;
 
 export const PageJobSaved = z.object({ jobId: JobId });
 export type PageJobSaved = z.infer<typeof PageJobSaved>;
+
+/** Jobs the extension sends at once while it collects from a list the person is signed in to. */
+export const MAX_COLLECTED_BATCH = 10;
+/** Collected jobs one person may add in a day: each is embedded and scored. */
+export const COLLECTED_JOBS_PER_DAY = 300;
+
+/**
+ * POST /profiles/:id/jobs/collected: jobs the extension read from a list on a site the person is signed in to, one page
+ * at a time in their own browser. Theirs alone, ranked like any other, not saved.
+ */
+export const CollectedJobsRequest = z.object({ jobs: z.array(PageJobRequest).min(1).max(MAX_COLLECTED_BATCH) });
+export type CollectedJobsRequest = z.infer<typeof CollectedJobsRequest>;
+
+/** `limited`: today's share is used up, and the jobs past it weren't added. */
+export const CollectedJobsSaved = z.object({ saved: z.number().int(), limited: z.boolean() });
+export type CollectedJobsSaved = z.infer<typeof CollectedJobsSaved>;

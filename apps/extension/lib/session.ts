@@ -7,6 +7,7 @@ import {
   AutofillStep,
   Billing,
   Checkout,
+  CollectedJobsSaved,
   CoverLetter,
   CvFileResponse,
   CvUploadResponse,
@@ -18,6 +19,7 @@ import {
   MeResponse,
   PageGuide,
   PageJobSaved,
+  type PageJobRequest,
   type PageOutline,
   PingResult,
   PRIVACY_POLICY_VERSION,
@@ -276,6 +278,9 @@ export function createSession({ apiUrl, extensionId, storage, launchWebAuthFlow,
     saveAnswer: async ({ question, answer, ...profile }: ProfileRef & { question: string; answer: string }) => {
       await send('PUT', `${profilePath(profile)}/saved-answers`, { question, answer });
     },
+
+    saveCollected: async ({ jobs, ...profile }: ProfileRef & { jobs: PageJobRequest[] }): Promise<CollectedJobsSaved> =>
+      (await send('POST', `${profilePath(profile)}/jobs/collected`, { jobs }, CollectedJobsSaved))!,
 
     pageGuide: async (outline: PageOutline): Promise<PageGuide> =>
       (await send('POST', '/page-guide', { outline }, PageGuide))!,

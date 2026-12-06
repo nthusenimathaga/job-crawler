@@ -9,6 +9,8 @@ import {
   type JobName,
   type JobSource,
   ErrorResponse,
+  COLLECTED_JOBS_PER_DAY,
+  CollectedJobsSaved,
   PageJobSaved,
   Settings,
 } from '@job-crawler/contracts';
@@ -225,6 +227,40 @@ describe.skipIf(!available)('settings, alerts and delete my data (Postgres)', ()
     expect(sent.at(-1)).toEqual({ name: 'jobs.rank', data: { profileId } });
     const other = await signIn();
     expect((await other.call('POST', `/profiles/${profileId}/jobs/rank`)).status).toBe(404);
+  });
+
+  it('adds the jobs collected from a list for their person alone, unsaved, up to a day’s share', async () => {
+    const { userId, profileId, call } = await signIn();
+    sent.length = 0;
+    const job = (n: number) => ({
+      url: `https://work.example.com/jobs/${n}`,
+      title: `AI Trainer ${n}`,
+      company: 'Example AI',
+      location: 'Remote',
+      description: 'Review model answers.',
+    });
+    const res = await call('POST', `/profiles/${profileId}/jobs/collected`, { jobs: [job(1), job(2)] });
+    expect(res.status).toBe(201);
+    expect(CollectedJobsSaved.parse(await res.json())).toEqual({ saved: 2, limited: false });
+    const rows = await database.db.select().from(jobs).where(eq(jobs.addedBy, userId));
+    expect(rows.map((r) => [r.source, r.title, r.remote]).sort()).toEqual([
+      ['page', 'AI Trainer 1', true],
+      ['page', 'AI Trainer 2', true],
+    ]);
+    // Ranked like any other job, not saved.
+    expect(await database.db.select().from(jobFeedback).where(eq(jobFeedback.profileId, profileId))).toEqual([]);
+    expect(sent).toEqual([{ name: 'jobs.page-saved', data: { profileId } }]);
+
+    // A day's share: the jobs past it aren't added.
+    await database.db.execute(sql`
+      insert into jobs (source, external_id, url, apply_url, title, company, location, remote, description, dedupe_key, added_by)
+      select 'page', ${userId} || ':filler' || n, 'https://x.example/' || n, 'https://x.example/' || n, 'Filler', 'X', '', false, 'd', 'filler' || n, ${userId}::uuid
+      from generate_series(1, ${COLLECTED_JOBS_PER_DAY - 3}) as n`);
+    const full = await call('POST', `/profiles/${profileId}/jobs/collected`, { jobs: [job(3), job(4)] });
+    expect(CollectedJobsSaved.parse(await full.json())).toEqual({ saved: 1, limited: true });
+    expect((await call('POST', `/profiles/${profileId}/jobs/collected`, { jobs: [] })).status).toBe(400);
+    const other = await signIn();
+    expect((await other.call('POST', `/profiles/${profileId}/jobs/collected`, { jobs: [job(5)] })).status).toBe(404);
   });
 
   it('alerts on new jobs over the alert score, and on follow-ups due', async () => {

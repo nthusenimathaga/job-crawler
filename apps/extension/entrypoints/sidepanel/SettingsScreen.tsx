@@ -12,6 +12,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { ask } from '@/lib/ask';
+import { MySites } from './Collect';
 import { Notice } from './parts';
 import { PlanSection } from './PlanSection';
 
@@ -141,6 +142,8 @@ export function SettingsScreen({ email, footer, toPlan = false, onSignOut, onSig
                 );
               })}
             </section>
+
+            {settings.sources.pages && <MySites />}
 
             <section className="panel settings" aria-labelledby="search-title">
               <h3 id="search-title">Search &amp; alerts</h3>

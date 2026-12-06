@@ -23,6 +23,7 @@ import type {
   SuggestedAnswer,
 } from '@job-crawler/contracts';
 import type { AutofillView, FormView } from './autofill';
+import type { MySite } from './collect';
 
 // The panel asks; the service worker answers. The panel never sees a token and never calls the api itself.
 export interface Requests {
@@ -70,6 +71,15 @@ export interface Requests {
   'billing.cancel': Billing;
   'jobs.rank': null;
   'jobs.fromPage': PageJobSaved;
+  /** The job links on the list in the tab, put in line to be read. `signIn`: the tab showed a sign-in page instead. */
+  'collect.fromTab': { found: number; listed: number; signIn: boolean; host: string };
+  'collect.stop': null;
+  /** Forgets the last run's report. */
+  'collect.clear': null;
+  'collect.sites': MySite[];
+  /** Keeps the last run's list as one of My sites. */
+  'collect.keep': MySite[];
+  'collect.removeSite': MySite[];
 }
 export type RequestType = keyof Requests;
 
@@ -122,6 +132,8 @@ export interface Inputs {
   'jobs.rank': ProfileRef;
   /** The panel reads the tab (it has a DOM, the service worker doesn't) and sends what it found. */
   'jobs.fromPage': ProfileRef & { job: PageJobRequest };
+  'collect.fromTab': ProfileRef & { tabId: number };
+  'collect.removeSite': { url: string };
 }
 export type InputOf<T extends RequestType> = T extends keyof Inputs ? Inputs[T] : undefined;
 export interface Message<T extends RequestType = RequestType> {

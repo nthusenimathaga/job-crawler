@@ -40,6 +40,14 @@ export const SavePageIcon = () => (
   </Icon>
 );
 
+/** A list with an arrow taking from it: collect the jobs on a list. */
+export const CollectIcon = () => (
+  <Icon size={16}>
+    <path d="M4 5h10M4 10h10M4 15h6" />
+    <path d="M18 9v10M14.5 15.5 18 19l3.5-3.5" />
+  </Icon>
+);
+
 export const OpenIcon = ({ size = 16 }: { size?: number }) => (
   <Icon size={size}>
     <path d="M14 4h6v6M20 4l-9 9" />

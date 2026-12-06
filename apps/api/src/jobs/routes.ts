@@ -1,5 +1,7 @@
-import type { JobData, JobDetail, JobName, PageJobSaved } from '@job-crawler/contracts';
+import type { CollectedJobsSaved, JobData, JobDetail, JobName, PageJobSaved } from '@job-crawler/contracts';
 import {
+  COLLECTED_JOBS_PER_DAY,
+  CollectedJobsRequest,
   PageJobRequest,
   JobFeedbackRequest,
   JobId,
@@ -10,7 +12,7 @@ import {
 } from '@job-crawler/contracts';
 import { dedupeKey, MAX_JOB_AGE_DAYS, sourcesFor, TIER_FLOORS } from '@job-crawler/core';
 import { type Db, loadSettings, schema } from '@job-crawler/db';
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { takeAllowance } from '../billing/limits';
 import { HttpError } from '../errors';
@@ -200,12 +202,8 @@ export function jobRoutes({ db, sendJob, now = () => new Date() }: JobDeps): Rou
     res.status(202).end();
   });
 
-  // "Pages I visit": the job on the person's tab, theirs alone, saved, and scored by the worker shortly.
-  router.post('/profiles/:id/jobs/from-page', async (req, res) => {
-    const profileId = await ownProfileId(req);
-    if (!sendJob) throw unavailable();
-    const userId = req.auth!.userId;
-    const input = PageJobRequest.parse(req.body);
+  /** A job read off a page in the person's browser, kept as theirs alone. → its id. */
+  async function savePageJob(userId: string, input: PageJobRequest) {
     const company = input.company || new URL(input.url).hostname.replace(/^www\./, '');
     const fields = {
       url: input.url,
@@ -224,12 +222,41 @@ export function jobRoutes({ db, sendJob, now = () => new Date() }: JobDeps): Rou
       .values({ source: 'page', externalId: `${userId}:${input.url}`, addedBy: userId, ...fields })
       .onConflictDoUpdate({ target: [jobs.source, jobs.externalId], set: fields })
       .returning({ id: jobs.id });
+    return job!.id;
+  }
+
+  // "Pages I visit": the job on the person's tab, theirs alone, saved, and scored by the worker shortly.
+  router.post('/profiles/:id/jobs/from-page', async (req, res) => {
+    const profileId = await ownProfileId(req);
+    if (!sendJob) throw unavailable();
+    const userId = req.auth!.userId;
+    const jobId = await savePageJob(userId, PageJobRequest.parse(req.body));
     await db
       .insert(jobFeedback)
-      .values({ profileId, jobId: job!.id, action: 'saved' })
+      .values({ profileId, jobId, action: 'saved' })
       .onConflictDoUpdate({ target: [jobFeedback.profileId, jobFeedback.jobId], set: { action: 'saved' } });
     await sendJob('jobs.page-saved', { profileId });
-    res.status(201).json({ jobId: job!.id } satisfies PageJobSaved);
+    res.status(201).json({ jobId } satisfies PageJobSaved);
+  });
+
+  // Jobs collected from a list in the person's browser: added for them alone, up to a day's share, then ranked.
+  router.post('/profiles/:id/jobs/collected', async (req, res) => {
+    const profileId = await ownProfileId(req);
+    if (!sendJob) throw unavailable();
+    const userId = req.auth!.userId;
+    const input = CollectedJobsRequest.parse(req.body);
+    const since = new Date(now().getTime() - 86_400_000);
+    const [today] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(jobs)
+      .where(and(eq(jobs.source, 'page'), eq(jobs.addedBy, userId), gt(jobs.createdAt, since)));
+    const room = Math.max(0, COLLECTED_JOBS_PER_DAY - (today?.count ?? 0));
+    const taken = input.jobs.slice(0, room);
+    for (const job of taken) await savePageJob(userId, job);
+    if (taken.length) await sendJob('jobs.page-saved', { profileId });
+    res
+      .status(201)
+      .json({ saved: taken.length, limited: taken.length < input.jobs.length } satisfies CollectedJobsSaved);
   });
 
   return router;

@@ -5,7 +5,17 @@ import { ask } from '@/lib/ask';
 import { jobPlace, joined, postedAgo, sourceLabel } from '@/lib/job-display';
 import { pageJob, type RawPage, readPage } from '@/lib/page-job';
 import { JobDetailScreen } from './JobDetailScreen';
-import { AppHeader, Notice, type Problem, ProblemLine, SavePageIcon, SearchIcon, TrashIcon } from './parts';
+import { CollectCard } from './Collect';
+import {
+  AppHeader,
+  CollectIcon,
+  Notice,
+  type Problem,
+  ProblemLine,
+  SavePageIcon,
+  SearchIcon,
+  TrashIcon,
+} from './parts';
 import { ANY_SITE } from './SettingsScreen';
 
 type Filter = (typeof JOB_LIST_FILTERS)[number];
@@ -160,6 +170,34 @@ export function JobsScreen({ profile, footer, onSignedOut }: JobsScreenProps) {
     }
   }
 
+  /** Signed-in lists: the service worker reads the job links on this tab, then opens each job in the background. */
+  async function collectFromTab() {
+    setNote('Reading the list…');
+    setRemoved(null);
+    setBusy(true);
+    try {
+      const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+      if (!(await browser.permissions.contains(ANY_SITE)) && !(await browser.permissions.request(ANY_SITE))) {
+        setNote('Job Crawler can only collect jobs from your tabs once you allow it to read them.');
+        return;
+      }
+      if (tab?.id === undefined || !tab.url || !/^https?:/.test(tab.url)) {
+        setNote('Open a list of jobs in this window first.');
+        return;
+      }
+      const reply = await ask('collect.fromTab', { profileId: profile.id, tabId: tab.id });
+      if (!reply.ok) {
+        if (reply.code === 'signed_out') onSignedOut();
+        else setNote(reply);
+      } else if (reply.data.found) setNote('');
+      else if (reply.data.signIn) setNote(`Sign in on ${reply.data.host} first, then collect again.`);
+      else if (reply.data.listed) setNote('Job Crawler has already collected every job on this list.');
+      else setNote('Job Crawler can’t find a list of jobs on that page.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function reload(chosen: Filter) {
     setRemoved(null);
     setFilter(chosen);
@@ -223,6 +261,17 @@ export function JobsScreen({ profile, footer, onSignedOut }: JobsScreenProps) {
                 <SavePageIcon />
               </button>
             )}
+            {settings?.sources.pages && (
+              <button
+                className="tool-button"
+                aria-label="Collect jobs from this list"
+                data-tip="Collect every job on the list on this tab"
+                disabled={busy}
+                onClick={() => void collectFromTab()}
+              >
+                <CollectIcon />
+              </button>
+            )}
             <button
               className="tool-button"
               aria-label="Search now"
@@ -234,6 +283,7 @@ export function JobsScreen({ profile, footer, onSignedOut }: JobsScreenProps) {
             </button>
           </div>
           <ProblemLine problem={note} className="small muted" />
+          <CollectCard />
           {removed && (
             <p className="removed" role="status">
               <span className="removed-text">Removed “{removed.title}”</span>

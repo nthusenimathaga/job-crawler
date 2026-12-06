@@ -2766,3 +2766,38 @@ button.fill-row.editable[aria-expanded='true'] .fill-edit {
 .removed .quiet:hover {
   color: #c9cbd0;
 }
+
+/* Collecting the jobs on a signed-in list: how it's going, under the filters. */
+.collect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 12px;
+}
+
+.collect-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+}
+
+.collect .quiet {
+  flex: none;
+  color: var(--accent-ink);
+}
+
+.collect .progress-track {
+  flex: none;
+  background: #ffffff;
+}
+
+.collect .secondary {
+  align-self: flex-start;
+}
