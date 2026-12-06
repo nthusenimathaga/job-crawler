@@ -8,6 +8,8 @@ import {
   ADVERT_SITES,
   canonicalUrl,
   normaliseWebJob,
+  PRIORITY_SITES,
+  priorityQueries,
   searchTavily,
   tavilyQueries,
   tavilyShare,
@@ -56,6 +58,25 @@ describe('searching', () => {
       { query: 'chef vacancy South Africa "closing date" apply' },
     ]);
     expect(ADVERT_SITES.some((site) => /pnet|careers24|careerjunction/.test(site))).toBe(false);
+  });
+
+  it('searches each priority site on its own, for pages from anywhere', async () => {
+    const queries = priorityQueries();
+    expect(PRIORITY_SITES.map((p) => p.site)).toEqual([
+      'himalayas.app',
+      'workingnomads.com',
+      'wellfound.com',
+      'turing.com',
+      'alignerr.com',
+      'somewhere.com',
+    ]);
+    for (const { site } of PRIORITY_SITES) expect(queries.some((q) => q.sites?.[0] === site)).toBe(true);
+    expect(queries.every((q) => q.sites?.length === 1 && q.anywhere)).toBe(true);
+
+    const asked: { body: Record<string, unknown> }[] = [];
+    await searchTavily('k', queries.slice(0, 1), tavilyFetch([], asked));
+    expect(asked[0]!.body).toMatchObject({ include_domains: ['himalayas.app'] });
+    expect(asked[0]!.body).not.toHaveProperty('country');
   });
 
   it('makes a quarter of the searches each run, and all of them each day', () => {
@@ -192,6 +213,27 @@ describe.skipIf(!available)('fetchWebJobs', () => {
     expect(calls[1]).not.toContain('Acme Accounting');
     const [row] = await database.db.select().from(jobs).where(eq(jobs.source, 'tavily'));
     expect(row!.lastSeenAt.getTime()).toBeGreaterThan(0);
+  });
+
+  it('searches the priority sites every run, and reads their pages first', async () => {
+    const { reader, calls } = fakeReader();
+    const asked: { body: { include_domains?: string[] } }[] = [];
+    const remote = {
+      url: 'https://himalayas.app/companies/acme/jobs/data-annotator',
+      title: 'Data Annotator',
+      content: 'Remote. Acme Accounting is hiring.',
+    };
+    // The priority sites find the remote advert; everything else finds the local one.
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      asked.push({ body });
+      const priority = PRIORITY_SITES.some((p) => body.include_domains?.[0] === p.site);
+      return new Response(JSON.stringify({ results: priority ? [remote] : [advert] }));
+    }) as unknown as typeof fetch;
+    await fetchWebJobs({ db: database.db, apiKey: 'k', reader, terms: ['bookkeeper'], fetchImpl });
+    const sites = asked.map((a) => a.body.include_domains?.[0]);
+    for (const { site } of PRIORITY_SITES) expect(sites).toContain(site);
+    expect(calls[0]!.indexOf('himalayas.app')).toBeLessThan(calls[0]!.indexOf('example.co.za'));
   });
 
   it('reports a failed read without the page text', async () => {

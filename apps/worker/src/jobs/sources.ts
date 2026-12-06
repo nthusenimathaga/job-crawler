@@ -404,11 +404,34 @@ export const ADVERT_SITES = [
   'ashbyhq.com',
 ];
 
-/** One search: the words, and the sites it keeps to, if any. */
+/**
+ * Sites the person asked to come first: remote and AI-work boards. They are searched on every run, before the rest, and
+ * their pages are read first. Each is searched for the work it lists, anywhere: the reader keeps the remote jobs and
+ * any in South Africa. Somewhere.com lists no jobs of its own today, so its searches may find none.
+ */
+export const PRIORITY_SITES: { site: string; queries: string[] }[] = [
+  {
+    site: 'himalayas.app',
+    queries: ['remote jobs open to South Africa', 'remote AI jobs', 'remote software engineer jobs'],
+  },
+  { site: 'workingnomads.com', queries: ['remote artificial intelligence jobs', 'remote software developer jobs'] },
+  { site: 'wellfound.com', queries: ['remote jobs', 'remote AI engineer jobs'] },
+  { site: 'turing.com', queries: ['remote developer jobs', 'AI training jobs'] },
+  { site: 'alignerr.com', queries: ['AI training jobs', 'AI tutor jobs'] },
+  { site: 'somewhere.com', queries: ['remote jobs South Africa'] },
+];
+
+/** One search: the words, the sites it keeps to, if any, and whether it looks beyond South Africa. */
 export interface TavilyQuery {
   query: string;
   sites?: string[];
+  /** Pages from anywhere, not only South African ones: the remote boards are mostly abroad. */
+  anywhere?: boolean;
 }
+
+/** Every priority site's searches, on its site alone. */
+export const priorityQueries = (sites = PRIORITY_SITES): TavilyQuery[] =>
+  sites.flatMap(({ site, queries }) => queries.map((query) => ({ query, sites: [site], anywhere: true })));
 /** Of the page's text, what the reader is shown: enough to tell an advert from a list, and to read its details. */
 const PAGE_TEXT_CHARS = 2_500;
 /** Of the page's text, what is kept as the job's description. */
@@ -495,7 +518,7 @@ export async function searchTavily(
 ): Promise<{ results: WebResult[]; failures: string[] }> {
   const found = new Map<string, WebResult>();
   const failures: string[] = [];
-  await eachLimited(queries, CONCURRENCY, async ({ query, sites }) => {
+  await eachLimited(queries, CONCURRENCY, async ({ query, sites, anywhere }) => {
     try {
       const body = await getJson(
         fetchImpl,
@@ -509,7 +532,7 @@ export async function searchTavily(
           max_results: 20,
           // No time_range: most adverts carry no date Tavily can read, and a week's limit left 6 pages of 60. The reader
           // leaves out closed adverts, and ranking leaves out old ones.
-          country: 'south africa',
+          ...(anywhere ? {} : { country: 'south africa' }),
           include_raw_content: 'text',
           include_published_date: true,
           ...(sites ? { include_domains: sites } : {}),

@@ -12,6 +12,7 @@ import {
   eachLimited,
   type Fetched,
   normaliseWebJob,
+  priorityQueries,
   reachable,
   searchTavily,
   tavilyQueries,
@@ -75,7 +76,10 @@ export interface WebJobsDeps {
   now?: () => Date;
 }
 
-/** This run's share of the searches → the adverts among the pages not seen before. */
+/**
+ * The priority sites' searches, every run, then this run's share of the rest → the adverts among the pages not seen
+ * before. The priority sites' pages come first, so the cap on new pages never leaves them out.
+ */
 export async function fetchWebJobs({
   db,
   apiKey,
@@ -84,8 +88,11 @@ export async function fetchWebJobs({
   fetchImpl,
   now = () => new Date(),
 }: WebJobsDeps): Promise<Fetched> {
-  const queries = tavilyShare(tavilyQueries(terms), now());
-  const { results, failures } = await searchTavily(apiKey, queries, fetchImpl);
+  const first = await searchTavily(apiKey, priorityQueries(), fetchImpl);
+  const rest = await searchTavily(apiKey, tavilyShare(tavilyQueries(terms), now()), fetchImpl);
+  const seen = new Set(first.results.map((result) => result.url));
+  const results = [...first.results, ...rest.results.filter((result) => !seen.has(result.url))];
+  const failures = [...first.failures, ...rest.failures];
   if (results.length === 0) return { jobs: [], failures };
 
   // Pages held already: still listed, and not worth a second read.
